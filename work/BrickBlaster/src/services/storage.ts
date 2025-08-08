@@ -11,3 +11,4 @@ export async function setNumber(key: string, value: number) {
   await AsyncStorage.setItem(key, String(value));
 }
 
+

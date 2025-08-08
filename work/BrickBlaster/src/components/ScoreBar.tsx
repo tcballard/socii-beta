@@ -16,3 +16,4 @@ export default function ScoreBar({ score, best }: { score: number; best: number 
   );
 }
 
+

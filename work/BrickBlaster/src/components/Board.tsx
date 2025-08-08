@@ -43,3 +43,4 @@ export default function Board({ board, onCellPress }: BoardProps) {
   );
 }
 
+

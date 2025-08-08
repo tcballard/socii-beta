@@ -5,8 +5,6 @@
     "scheme": "brickblaster",
     "version": "0.1.0",
     "orientation": "portrait",
-    "icon": null,
-    "splash": null,
     "updates": {
       "fallbackToCacheTimeout": 0
     },
