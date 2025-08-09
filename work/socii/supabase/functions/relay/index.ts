@@ -59,6 +59,12 @@ Deno.serve(async (req) => {
     const pk = req.headers.get('x-pk');
     const sig = req.headers.get('x-sig');
     if (!ts || !pk || !sig) return json({ ok: false, error: 'missing auth headers' }, { status: 400 });
+    // Basic timestamp skew enforcement
+    const now = Date.now();
+    const skewMs = Number(Deno.env.get('MAX_SKEW_MS') || '90000');
+    const tsNum = Number(ts);
+    if (!Number.isFinite(tsNum)) return json({ ok:false, error:'invalid timestamp' }, { status:400 });
+    if (Math.abs(now - tsNum) > Math.max(0, skewMs)) return json({ ok:false, error:'timestamp_skew' }, { status:401 });
     const bodyText = req.method === 'GET' ? '' : await req.clone().text();
     const ok = await verifyEd25519Hex(pk, `${ts}\n${bodyText}`, sig);
     if (!ok) return json({ ok: false, error: 'invalid signature' }, { status: 401 });
@@ -220,9 +226,19 @@ Deno.serve(async (req) => {
   }
 
   // Events: create/list/rsvp
+  async function checkRate(uid: string, key: string, limit: number): Promise<boolean> {
+    try {
+      const now = new Date();
+      const { data, error } = await (await importSupa()).rpc('rate_limit_increment', { p_uid: uid, p_key: key, p_window: now.toISOString(), p_limit: limit });
+      if (error) return true; // fail-open in alpha
+      return data as unknown as boolean;
+    } catch { return true; }
+  }
+
   if (route === 'events_create' && req.method === 'POST') {
     const guard = await requireSig(); if (guard) return guard;
     const owner = req.headers.get('x-pk') || '';
+    if (!(await checkRate(owner, 'events_create', 60))) return json({ ok:false, error:'rate_limited' }, { status:429 });
     const { title, event_time, location, description } = await req.json();
     const { data, error } = await supa.from('events').insert({ owner_uid_hash: owner, title, event_time, location, description }).select('id').single();
     if (error) return json({ ok:false, error:error.message }, { status:500 });
@@ -243,6 +259,55 @@ Deno.serve(async (req) => {
     const uid = req.headers.get('x-pk') || '';
     const { event_id, status } = await req.json();
     const { error } = await supa.from('event_rsvps').upsert({ event_id, uid_hash: uid, status });
+    if (error) return json({ ok:false, error:error.message }, { status:500 });
+    return json({ ok:true });
+  }
+
+  // Events: invitations
+  if (route === 'events_invite' && req.method === 'POST') {
+    const guard = await requireSig(); if (guard) return guard;
+    const inviter = req.headers.get('x-pk') || '';
+    const { event_id, recipient_uid_hash } = await req.json();
+    if (!event_id || !recipient_uid_hash) return json({ ok:false, error:'missing' }, { status:400 });
+    const { error } = await supa.from('event_invites').upsert({ event_id, recipient_uid_hash, inviter_uid_hash: inviter, status:'pending' });
+    if (error) return json({ ok:false, error:error.message }, { status:500 });
+    return json({ ok:true });
+  }
+  if (route === 'event_invites_incoming' && req.method === 'GET') {
+    const guard = await requireSig(); if (guard) return guard;
+    const uid = req.headers.get('x-pk') || '';
+    const { data, error } = await supa
+      .from('event_invites')
+      .select('event_id, status, created_at, events: event_id (title, event_time, location, description)')
+      .eq('recipient_uid_hash', uid)
+      .eq('status','pending');
+    if (error) return json({ ok:false, error:error.message }, { status:500 });
+    return json({ ok:true, invites: data || [] });
+  }
+
+  if (route === 'event_invites_outgoing' && req.method === 'GET') {
+    const guard = await requireSig(); if (guard) return guard;
+    const uid = req.headers.get('x-pk') || '';
+    const { data, error } = await supa
+      .from('event_invites')
+      .select('event_id, status, created_at, events: event_id (title, event_time, location, description)')
+      .eq('inviter_uid_hash', uid)
+      .eq('status','pending');
+    if (error) return json({ ok:false, error:error.message }, { status:500 });
+    return json({ ok:true, invites: data || [] });
+  }
+  if (route === 'event_invite_cancel' && req.method === 'POST') {
+    const guard = await requireSig(); if (guard) return guard;
+    const uid = req.headers.get('x-pk') || '';
+    const { event_id, recipient_uid_hash } = await req.json();
+    if (!event_id || !recipient_uid_hash) return json({ ok:false, error:'missing' }, { status:400 });
+    const { error } = await supa
+      .from('event_invites')
+      .delete()
+      .eq('event_id', event_id)
+      .eq('inviter_uid_hash', uid)
+      .eq('recipient_uid_hash', recipient_uid_hash)
+      .eq('status','pending');
     if (error) return json({ ok:false, error:error.message }, { status:500 });
     return json({ ok:true });
   }
@@ -282,6 +347,7 @@ Deno.serve(async (req) => {
   if (route === 'status_create' && req.method === 'POST') {
     const guard = await requireSig(); if (guard) return guard;
     const uid = req.headers.get('x-pk') || '';
+    if (!(await checkRate(uid, 'status_create', 120))) return json({ ok:false, error:'rate_limited' }, { status:429 });
     const { content, visibility = 'contacts' } = await req.json();
     const { data, error } = await supa.from('status_updates').insert({ uid_hash: uid, content, visibility }).select('id, created_at').single();
     if (error) return json({ ok:false, error:error.message }, { status:500 });
@@ -300,10 +366,62 @@ Deno.serve(async (req) => {
     return json({ ok:true, items: data || [] });
   }
 
+  // Status list for an arbitrary uid (deep-link profile wall)
+  if (route === 'status_list_for' && req.method === 'GET') {
+    const guard = await requireSig(); if (guard) return guard;
+    const viewer = req.headers.get('x-pk') || '';
+    const target = url.searchParams.get('uid') || '';
+    if (!target) return json({ ok:false, error:'missing uid' }, { status:400 });
+    let isContact = false;
+    if (viewer && target && viewer !== target) {
+      const c = await supa.from('contacts').select('peer_uid_hash').eq('owner_uid_hash', viewer).eq('peer_uid_hash', target).single();
+      if (!c.error && c.data) isContact = true;
+    }
+    const { data, error } = await supa
+      .from('status_updates')
+      .select('id, uid_hash, content, visibility, created_at, profiles:uid_hash(display_name, avatar_url)')
+      .eq('uid_hash', target)
+      .order('created_at', { ascending:false })
+      .limit(50);
+    if (error) return json({ ok:false, error:error.message }, { status:500 });
+    const filtered = (data || []).filter((r: any) => (
+      r.uid_hash === viewer ? true : (r.visibility === 'public' || (r.visibility === 'contacts' && isContact))
+    ));
+    return json({ ok:true, items: filtered });
+  }
+
+  // Status feed: self + contacts (respect visibility)
+  if (route === 'status_feed' && req.method === 'GET') {
+    const guard = await requireSig(); if (guard) return guard;
+    const uid = req.headers.get('x-pk') || '';
+    // Fetch contacts first
+    const contactsRes = await supa
+      .from('contacts')
+      .select('peer_uid_hash')
+      .eq('owner_uid_hash', uid);
+    if (contactsRes.error) return json({ ok:false, error: contactsRes.error.message }, { status:500 });
+    const peers: string[] = (contactsRes.data || []).map((c: any) => c.peer_uid_hash);
+    const ids = Array.from(new Set([uid, ...peers]));
+    if (ids.length === 0) return json({ ok:true, items: [] });
+    const offset = Math.max(0, Number(url.searchParams.get('offset') || '0'));
+    const limit = Math.max(1, Math.min(100, Number(url.searchParams.get('limit') || '50')));
+    const { data, error } = await supa
+      .from('status_updates')
+      .select('id, uid_hash, content, visibility, created_at, profiles:uid_hash(display_name, avatar_url)')
+      .in('uid_hash', ids)
+      .order('created_at', { ascending:false })
+      .range(offset, offset + limit - 1);
+    if (error) return json({ ok:false, error:error.message }, { status:500 });
+    const filtered = (data || []).filter((row: any) => row.uid_hash === uid || row.visibility !== 'private').slice(0, 50);
+    const next_offset = offset + (data?.length || 0);
+    return json({ ok:true, items: filtered, next_offset });
+  }
+
   // Contact requests
   if (route === 'contact_request_send' && req.method === 'POST') {
     const guard = await requireSig(); if (guard) return guard;
     const requester = req.headers.get('x-pk') || '';
+    if (!(await checkRate(requester, 'contact_request_send', 60))) return json({ ok:false, error:'rate_limited' }, { status:429 });
     const { recipient_uid_hash } = await req.json();
     const { error } = await supa.from('contact_requests').insert({ requester_uid_hash: requester, recipient_uid_hash });
     if (error) return json({ ok:false, error:error.message }, { status:500 });
@@ -319,6 +437,31 @@ Deno.serve(async (req) => {
       .eq('status','pending');
     if (error) return json({ ok:false, error:error.message }, { status:500 });
     return json({ ok:true, requests: data || [] });
+  }
+  if (route === 'contact_requests_outgoing' && req.method === 'GET') {
+    const guard = await requireSig(); if (guard) return guard;
+    const uid = req.headers.get('x-pk') || '';
+    const { data, error } = await supa
+      .from('contact_requests')
+      .select('id, recipient_uid_hash, status, created_at, profiles:recipient_uid_hash(display_name, avatar_url)')
+      .eq('requester_uid_hash', uid)
+      .eq('status','pending');
+    if (error) return json({ ok:false, error:error.message }, { status:500 });
+    return json({ ok:true, requests: data || [] });
+  }
+  if (route === 'contact_request_cancel' && req.method === 'POST') {
+    const guard = await requireSig(); if (guard) return guard;
+    const uid = req.headers.get('x-pk') || '';
+    const { id } = await req.json();
+    if (!id) return json({ ok:false, error:'missing id' }, { status:400 });
+    const { error } = await supa
+      .from('contact_requests')
+      .delete()
+      .eq('id', id)
+      .eq('requester_uid_hash', uid)
+      .eq('status','pending');
+    if (error) return json({ ok:false, error:error.message }, { status:500 });
+    return json({ ok:true });
   }
   if (route === 'contact_request_accept' && req.method === 'POST') {
     const guard = await requireSig(); if (guard) return guard;
@@ -378,6 +521,20 @@ Deno.serve(async (req) => {
     return json({ ok:true, contacts: filtered });
   }
 
+  // Profiles: global search by display_name (alpha, simple ILIKE)
+  if (route === 'profiles_search' && req.method === 'GET') {
+    const guard = await requireSig(); if (guard) return guard;
+    const q = (url.searchParams.get('q') || '').trim();
+    if (!q) return json({ ok:true, profiles: [] });
+    const { data, error } = await supa
+      .from('profiles')
+      .select('uid_hash, display_name, avatar_url')
+      .ilike('display_name', `%${q}%`)
+      .limit(20);
+    if (error) return json({ ok:false, error:error.message }, { status:500 });
+    return json({ ok:true, profiles: data || [] });
+  }
+
   // Contacts: add
   if (route === 'contacts_add' && req.method === 'POST') {
     const guard = await requireSig(); if (guard) return guard;
@@ -398,6 +555,78 @@ Deno.serve(async (req) => {
     const { error } = await supa.from('contacts').delete().eq('owner_uid_hash', uid).eq('peer_uid_hash', peer_uid_hash);
     if (error) return json({ ok: false, error: error.message }, { status: 500 });
     return json({ ok: true });
+  }
+
+  // Summary counts for right rail
+  if (route === 'summary_counts' && req.method === 'GET') {
+    const guard = await requireSig(); if (guard) return guard;
+    const uid = req.headers.get('x-pk') || '';
+    // Friend requests (incoming pending)
+    const fr = await supa
+      .from('contact_requests')
+      .select('id', { count: 'exact', head: true })
+      .eq('recipient_uid_hash', uid)
+      .eq('status', 'pending');
+    const friend_requests = fr.count || 0;
+    // Outgoing requests (pending)
+    const fro = await supa
+      .from('contact_requests')
+      .select('id', { count:'exact', head:true })
+      .eq('requester_uid_hash', uid)
+      .eq('status','pending');
+    const outgoing_requests = fro.count || 0;
+    // Queue unread = current queue messages count
+    const qm = await supa
+      .from('queue_messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('recipient_uid_hash', uid);
+    const unread_queue = qm.count || 0;
+    // Upcoming events owned by user
+    const nowIso = new Date().toISOString();
+    const ev = await supa
+      .from('events')
+      .select('id', { count: 'exact', head: true })
+      .eq('owner_uid_hash', uid)
+      .gte('event_time', nowIso);
+    const upcoming_events = ev.count || 0;
+    // Pending event invites for this user
+    const ei = await supa
+      .from('event_invites')
+      .select('event_id', { count: 'exact', head: true })
+      .eq('recipient_uid_hash', uid)
+      .eq('status', 'pending');
+    const event_invites = ei.count || 0;
+    return json({ ok:true, counts: { friend_requests, outgoing_requests, event_invites, unread_queue, upcoming_events } });
+  }
+
+  // Event invite responses
+  if (route === 'event_invite_accept' && req.method === 'POST') {
+    const guard = await requireSig(); if (guard) return guard;
+    const uid = req.headers.get('x-pk') || '';
+    const { event_id } = await req.json();
+    if (!event_id) return json({ ok:false, error:'missing event_id' }, { status:400 });
+    const { error } = await supa
+      .from('event_invites')
+      .update({ status: 'accepted', updated_at: new Date().toISOString() })
+      .eq('event_id', event_id)
+      .eq('recipient_uid_hash', uid)
+      .eq('status', 'pending');
+    if (error) return json({ ok:false, error:error.message }, { status:500 });
+    return json({ ok:true });
+  }
+  if (route === 'event_invite_decline' && req.method === 'POST') {
+    const guard = await requireSig(); if (guard) return guard;
+    const uid = req.headers.get('x-pk') || '';
+    const { event_id } = await req.json();
+    if (!event_id) return json({ ok:false, error:'missing event_id' }, { status:400 });
+    const { error } = await supa
+      .from('event_invites')
+      .update({ status: 'declined', updated_at: new Date().toISOString() })
+      .eq('event_id', event_id)
+      .eq('recipient_uid_hash', uid)
+      .eq('status', 'pending');
+    if (error) return json({ ok:false, error:error.message }, { status:500 });
+    return json({ ok:true });
   }
 
   return json({ ok: false, error: 'not_found' }, { status: 404 });

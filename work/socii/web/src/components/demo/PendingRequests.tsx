@@ -17,6 +17,8 @@ export default function PendingRequests({ identity, onChange }: Props) {
     try {
       const res = await relay.contactRequestsIncoming(identity.pubHex, identity.sec);
       setItems(res.requests || []);
+    } catch {
+      setItems([]);
     } finally {
       setLoading(false);
     }
@@ -28,23 +30,27 @@ export default function PendingRequests({ identity, onChange }: Props) {
   }, [identity.pubHex]);
 
   const accept = async (id: string) => {
-    await relay.contactRequestAccept(id, identity.pubHex, identity.sec);
-    await load();
-    onChange?.();
+    try {
+      await relay.contactRequestAccept(id, identity.pubHex, identity.sec);
+      await load();
+      onChange?.();
+    } catch {
+      // ignore
+    }
   };
 
   return (
-    <div className="card">
+    <div className="card" style={{ padding: 12 }}>
       <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
-        <h3 style={{ margin: 0 }}>Pending Requests</h3>
-        <button className="btn" onClick={load} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</button>
+        <div style={{ margin: 0, fontWeight: 700, fontSize: 12, color: '#1f2937' }}>Pending Requests</div>
+        <button className="btn" style={{ fontSize: 12, padding: '4px 8px' }} onClick={load} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</button>
       </div>
       {(!items || items.length === 0) && !loading && (
-        <div className="muted" style={{ marginTop: 8 }}>You’re all set</div>
+        <div className="muted" style={{ marginTop: 8, fontSize: 12 }}>You’re all set</div>
       )}
       <ul style={{ listStyle: 'none', padding: 0, marginTop: 8 }}>
         {items.map((it) => (
-          <li key={it.id} className="card" style={{ marginBottom: 8 }}>
+          <li key={it.id} className="card" style={{ marginBottom: 8, padding: 10 }}>
             <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
               <div className="row" style={{ gap: 8, alignItems: 'center' }}>
                 {it.profiles?.avatar_url ? (
@@ -52,9 +58,9 @@ export default function PendingRequests({ identity, onChange }: Props) {
                 ) : (
                   <div style={{ width: 28, height: 28, borderRadius: 2, border: '1px solid var(--border)' }} />
                 )}
-                <div style={{ fontWeight: 600 }}>{it.profiles?.display_name || it.requester_uid_hash.slice(0, 6)}…</div>
+                <div style={{ fontWeight: 600, fontSize: 12 }}>{it.profiles?.display_name || it.requester_uid_hash.slice(0, 6)}…</div>
               </div>
-              <button className="btn primary" onClick={() => accept(it.id)}>Accept</button>
+              <button className="btn primary" style={{ fontSize: 12, padding: '4px 8px' }} onClick={() => accept(it.id)}>Accept</button>
             </div>
           </li>
         ))}

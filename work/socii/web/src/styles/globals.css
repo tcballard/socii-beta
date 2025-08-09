@@ -20,13 +20,13 @@ button{font:inherit}
 .row{display:flex;gap:8px;align-items:center}
 .col{display:flex;flex-direction:column;gap:8px}
 
-.btn{appearance:none;border:1px solid var(--border);background:#fff;color:var(--text);padding:8px 12px;border-radius:4px;cursor:pointer}
-.btn:hover{border-color:#d1d5db}
-.btn.primary{background:var(--primary);color:#fff;border-color:var(--primary)}
+.btn{appearance:none;border:1px solid var(--border);background:#fff;color:var(--text);padding:8px 12px;border-radius:0;cursor:pointer}
+.btn:hover{border-color:#bfc3c9}
+.btn.primary{background:var(--primary);color:#fff;border-color:var(--primary);border-radius:0}
 .btn.primary:hover{background:var(--primary-600);border-color:var(--primary-600)}
 
-.input{border:1px solid var(--border);padding:8px 10px;border-radius:4px;width:100%}
-.card{border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--card)}
+.input{border:1px solid var(--border);padding:8px 10px;border-radius:0;width:100%}
+.card{border:1px solid var(--border);border-radius:0;padding:12px;background:var(--card)}
 .muted{color:var(--muted)}
 .stack{display:flex;flex-direction:column;gap:12px}
 

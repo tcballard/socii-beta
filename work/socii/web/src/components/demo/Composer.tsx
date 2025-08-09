@@ -18,16 +18,18 @@ export default function Composer({ identity, onPosted }: Props) {
       await relay.statusCreate(value, 'contacts', identity.pubHex, identity.sec);
       setText('');
       onPosted?.();
+    } catch {
+      // ignore create error in demo if backend not ready
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="card">
+    <div>
       <div className="row" style={{ gap: 8 }}>
-        <input className="input" placeholder="Share a quick status…" value={text} onChange={(e)=>setText(e.target.value)} />
-        <button className="btn primary" onClick={post} disabled={loading}>{loading?'Posting…':'Post Status'}</button>
+        <input className="input" style={{ padding: '6px 10px', fontSize: 12 }} placeholder="Share a quick status…" value={text} onChange={(e)=>setText(e.target.value)} />
+        <button className="btn primary" style={{ fontSize: 12, padding: '6px 10px' }} onClick={post} disabled={loading}>{loading?'Posting…':'Post Status'}</button>
       </div>
     </div>
   );

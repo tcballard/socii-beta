@@ -69,7 +69,7 @@ export default function Feed() {
         <button className="btn" onClick={async ()=>{
           const target = pokeUid.trim();
           if (!target) return;
-          await relay.enqueue({ to: target, payload: { type: 'poke', from: { uid: pubHex, name: displayName, avatar_url: avatarUrl } } }, pubHex, sec);
+          await relay.enqueue({ to: target, payload: { type: 'poke', from: { uid: pubHex, name: displayName || 'You', avatar_url: avatarUrl } } }, pubHex, sec);
           setPokeUid('');
           alert('Poke sent');
         }}>Poke</button>

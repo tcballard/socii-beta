@@ -57,10 +57,16 @@ create table if not exists public.contacts (
   primary key(owner_uid_hash, peer_uid_hash)
 );
 
--- Foreign keys to enable joins
-alter table public.contacts
-  add constraint if not exists contacts_peer_fk
-  foreign key (peer_uid_hash) references public.profiles(uid_hash) on delete cascade;
+-- Foreign keys to enable joins (guard against duplicate creation)
+do $$
+begin
+  alter table public.contacts
+    add constraint contacts_peer_fk
+    foreign key (peer_uid_hash) references public.profiles(uid_hash) on delete cascade;
+exception when duplicate_object then
+  -- constraint already exists
+  null;
+end$$;
 
 -- Events
 create table if not exists public.events (
@@ -80,6 +86,41 @@ create table if not exists public.event_rsvps (
   updated_at timestamptz not null default now(),
   primary key(event_id, uid_hash)
 );
+
+-- Event invitations (separate from RSVPs)
+create table if not exists public.event_invites (
+  event_id uuid not null references public.events(id) on delete cascade,
+  recipient_uid_hash text not null,
+  inviter_uid_hash text not null,
+  status text not null default 'pending' check (status in ('pending','accepted','declined')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key(event_id, recipient_uid_hash)
+);
+
+-- Simple per-uid rate limiting (minute buckets)
+create table if not exists public.rate_limits (
+  uid_hash text not null,
+  key text not null,
+  window_start timestamptz not null,
+  count int not null default 0,
+  primary key(uid_hash, key, window_start)
+);
+
+create or replace function public.rate_limit_increment(p_uid text, p_key text, p_window timestamptz, p_limit int)
+returns boolean language plpgsql security definer as $$
+declare cur int;
+begin
+  insert into public.rate_limits(uid_hash, key, window_start, count)
+  values (p_uid, p_key, date_trunc('minute', p_window), 1)
+  on conflict (uid_hash, key, window_start)
+  do update set count = rate_limits.count + 1
+  returning count into cur;
+  if cur > p_limit then
+    return false;
+  end if;
+  return true;
+end$$;
 
 -- Albums
 create table if not exists public.albums (
@@ -110,6 +151,11 @@ create table if not exists public.status_updates (
   visibility text not null default 'contacts' check (visibility in ('public','contacts','private')),
   created_at timestamptz not null default now()
 );
+
+-- Optional materialized view for a simple feed (self + contacts). Not required.
+-- create materialized view public.v_status_feed as
+--   select s.id, s.uid_hash, s.content, s.visibility, s.created_at
+--   from public.status_updates s;
 
 -- Contact requests (mutual contacts when accepted)
 create table if not exists public.contact_requests (

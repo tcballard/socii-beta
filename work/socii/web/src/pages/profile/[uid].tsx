@@ -11,6 +11,8 @@ export default function Profile() {
   const [profile, setProfile] = useState<{ display_name?: string; avatar_url?: string; bio?: string; favorites_books?: string; favorites_movies?: string; favorites_music?: string } | null>(null);
   const [joinedAt, setJoinedAt] = useState<string | null>(null);
   const [uid, setUid] = useState('');
+  const [items, setItems] = useState<Array<{ id:string; content:string; created_at:string; profiles?:{ display_name?:string; avatar_url?:string } }>>([]);
+  const [isContact, setIsContact] = useState<boolean>(false);
 
   useEffect(() => {
     if (!mounted) return;
@@ -22,6 +24,12 @@ export default function Profile() {
         const res = await fetch(`${(process as any).env.NEXT_PUBLIC_RELAY_URL || 'https://moersuetwciwfrzwfqas.functions.supabase.co/relay'}?route=profile_get&uid=${encodeURIComponent(id)}`, { headers });
         const body = await res.json();
         if (res.ok && body?.ok) { setProfile(body.profile); setJoinedAt(body.joined_at || null); }
+      } catch {}
+      const feed = await relay.statusListFor(id, pubHex, sec).catch(()=>({ items:[] } as any));
+      setItems((feed as any)?.items || []);
+      try {
+        const c = await relay.contactsList(pubHex, sec);
+        setIsContact((c.contacts || []).some((x:any)=>x.peer_uid_hash===id));
       } catch {}
     })();
   }, [mounted, router.query.uid]);
@@ -56,6 +64,23 @@ export default function Profile() {
           <div>{profile.bio}</div>
         </div>
       )}
+      {!isContact && uid && (
+        <div className="card">
+          <button className="btn" onClick={async ()=>{ await relay.contactRequestsOutgoing(pubHex, sec).catch(()=>{}); try { await relay.contactRequestsOutgoing(pubHex, sec); } catch {}; try{ await relay.contactRequestSend(uid, pubHex, sec);}catch{} setIsContact(true); }}>Add to contacts</button>
+        </div>
+      )}
+      <div className="card">
+        <div style={{ fontWeight:600, marginBottom:8 }}>Wall</div>
+        <ul style={{ listStyle:'none', padding:0, margin:0 }}>
+          {items.map(it => (
+            <li key={it.id} className="card" style={{ marginBottom:8 }}>
+              <div style={{ fontSize:12, fontWeight:600 }}>{profile?.display_name || uid}</div>
+              <div className="muted" style={{ fontSize:11 }}>{new Date(it.created_at).toLocaleString()}</div>
+              <div style={{ marginTop:6, fontSize:12 }}>{it.content}</div>
+            </li>
+          ))}
+        </ul>
+      </div>
       {(profile?.favorites_books || profile?.favorites_movies || profile?.favorites_music) && (
         <div className="card">
           <div style={{ fontWeight:600 }}>Favorites</div>

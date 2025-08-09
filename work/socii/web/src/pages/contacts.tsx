@@ -37,10 +37,10 @@ export default function Contacts() {
                 <div style={{ width:32, height:32, borderRadius:2, border:'1px solid var(--border)', background:'#f5f5f5' }} />
               )}
               <Link href={`/profile/${encodeURIComponent(c.peer_uid_hash)}`} style={{ textDecoration:'none', color:'inherit' }}>
-                <div>
-                  <div style={{ fontWeight:600 }}>{c.nickname || c.profiles?.display_name || c.peer_uid_hash}</div>
-                  <div className="muted" style={{ fontSize:12 }}>{c.peer_uid_hash}</div>
-                </div>
+                  <div>
+                    <div style={{ fontWeight:600 }}>{c.profiles?.display_name || c.nickname || c.peer_uid_hash}</div>
+                    <div className="muted" style={{ fontSize:12 }}>{c.peer_uid_hash}</div>
+                  </div>
               </Link>
             </div>
             <button className="btn" onClick={async ()=>{ await relay.contactsRemove(c.peer_uid_hash, pubHex, sec); load(); }}>Remove</button>

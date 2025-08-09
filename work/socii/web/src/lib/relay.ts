@@ -28,6 +28,13 @@ export const relay = {
     const body = JSON.stringify(payload);
     return request('register', { method: 'POST', headers: await withSig(body, pubHex, sec), body });
   },
+  statusListFor: async (uid: string, pubHex?: string, sec?: Uint8Array) => {
+    const headers = await withSig('', pubHex, sec);
+    const res = await fetch(`${RELAY_URL}?route=status_list_for&uid=${encodeURIComponent(uid)}`, { headers });
+    const body = await res.json();
+    if (!res.ok || body?.ok === false) throw new Error(body?.error || `Relay ${res.status}`);
+    return body as { ok: true; items: Array<{ id:string; uid_hash:string; content:string; visibility:string; created_at:string; profiles?:{ display_name?:string; avatar_url?:string } }> };
+  },
   acceptInvite: async (payload: any, pubHex?: string, sec?: Uint8Array) => {
     const body = JSON.stringify(payload);
     return request('accept_invite', { method: 'POST', headers: await withSig(body, pubHex, sec), body });
@@ -43,6 +50,22 @@ export const relay = {
     const body = await res.json();
     if (!res.ok || body?.ok === false) throw new Error(body?.error || `Relay ${res.status}`);
     return body;
+  },
+  queuePoller: (to: string, onItems: (items: any[]) => void, pubHex?: string, sec?: Uint8Array, intervalMs = 5000) => {
+    let from = 1;
+    let timer: any;
+    const run = async () => {
+      try {
+        const res = await (relay as any).queue(to, from, pubHex, sec);
+        if (Array.isArray(res.items) && res.items.length) {
+          onItems(res.items);
+        }
+        from = res.next || from;
+      } catch {}
+      timer = setTimeout(run, intervalMs);
+    };
+    run();
+    return () => { if (timer) clearTimeout(timer); };
   },
   ack: async (payload: any, pubHex?: string, sec?: Uint8Array) => {
     const body = JSON.stringify(payload);
@@ -84,6 +107,36 @@ export const relay = {
     const body = JSON.stringify({ event_id, status });
     return request('events_rsvp', { method: 'POST', headers: await withSig(body, pubHex, sec), body });
   },
+  eventsInvite: async (event_id: string, recipient_uid_hash: string, pubHex?: string, sec?: Uint8Array) => {
+    const body = JSON.stringify({ event_id, recipient_uid_hash });
+    return request('events_invite', { method: 'POST', headers: await withSig(body, pubHex, sec), body });
+  },
+  eventInvitesIncoming: async (pubHex?: string, sec?: Uint8Array) => {
+    const headers = await withSig('', pubHex, sec);
+    const res = await fetch(`${RELAY_URL}?route=event_invites_incoming`, { headers });
+    const body = await res.json();
+    if (!res.ok || body?.ok === false) throw new Error(body?.error || `Relay ${res.status}`);
+    return body as { ok: true; invites: Array<{ event_id: string; status: string; created_at: string; events?: { title: string; event_time: string; location?: string; description?: string } }> };
+  },
+  eventInviteAccept: async (event_id: string, pubHex?: string, sec?: Uint8Array) => {
+    const body = JSON.stringify({ event_id });
+    return request('event_invite_accept', { method: 'POST', headers: await withSig(body, pubHex, sec), body });
+  },
+  eventInviteDecline: async (event_id: string, pubHex?: string, sec?: Uint8Array) => {
+    const body = JSON.stringify({ event_id });
+    return request('event_invite_decline', { method: 'POST', headers: await withSig(body, pubHex, sec), body });
+  },
+  eventInvitesOutgoing: async (pubHex?: string, sec?: Uint8Array) => {
+    const headers = await withSig('', pubHex, sec);
+    const res = await fetch(`${RELAY_URL}?route=event_invites_outgoing`, { headers });
+    const body = await res.json();
+    if (!res.ok || body?.ok === false) throw new Error(body?.error || `Relay ${res.status}`);
+    return body as { ok: true; invites: Array<{ event_id: string; status: string; created_at: string; events?: { title: string; event_time: string; location?: string; description?: string } }> };
+  },
+  eventInviteCancel: async (event_id: string, recipient_uid_hash: string, pubHex?: string, sec?: Uint8Array) => {
+    const body = JSON.stringify({ event_id, recipient_uid_hash });
+    return request('event_invite_cancel', { method: 'POST', headers: await withSig(body, pubHex, sec), body });
+  },
   // Albums
   albumsCreate: async (name: string, pubHex?: string, sec?: Uint8Array) => {
     const body = JSON.stringify({ name });
@@ -112,6 +165,20 @@ export const relay = {
     if (!res.ok || body?.ok === false) throw new Error(body?.error || `Relay ${res.status}`);
     return body as { ok: true; items: Array<{ id:string; uid_hash:string; content:string; created_at:string; profiles?:{ display_name?:string; avatar_url?:string } }> };
   },
+  statusFeed: async (pubHex?: string, sec?: Uint8Array, offset = 0, limit = 50) => {
+    const headers = await withSig('', pubHex, sec);
+    const res = await fetch(`${RELAY_URL}?route=status_feed&offset=${offset}&limit=${limit}`, { headers });
+    const body = await res.json();
+    if (!res.ok || body?.ok === false) throw new Error(body?.error || `Relay ${res.status}`);
+    return body as { ok: true; items: Array<{ id:string; uid_hash:string; content:string; visibility:string; created_at:string; profiles?:{ display_name?:string; avatar_url?:string } }>, next_offset?: number };
+  },
+  summaryCounts: async (pubHex?: string, sec?: Uint8Array) => {
+    const headers = await withSig('', pubHex, sec);
+    const res = await fetch(`${RELAY_URL}?route=summary_counts`, { headers });
+    const body = await res.json();
+    if (!res.ok || body?.ok === false) throw new Error(body?.error || `Relay ${res.status}`);
+    return body as { ok: true; counts: { friend_requests:number; outgoing_requests:number; event_invites:number; unread_queue:number; upcoming_events:number } };
+  },
   contactsList: async (pubHex?: string, sec?: Uint8Array) => {
     const headers = await withSig('', pubHex, sec);
     const res = await fetch(`${RELAY_URL}?route=contacts_list`, { headers });
@@ -134,6 +201,13 @@ export const relay = {
     if (!res.ok || body?.ok === false) throw new Error(body?.error || `Relay ${res.status}`);
     return body as { ok: true; contacts: Array<{ peer_uid_hash: string; nickname?: string; profiles?: { display_name?: string; avatar_url?: string } }> };
   },
+  profilesSearch: async (q: string, pubHex?: string, sec?: Uint8Array) => {
+    const headers = await withSig('', pubHex, sec);
+    const res = await fetch(`${RELAY_URL}?route=profiles_search&q=${encodeURIComponent(q)}`, { headers });
+    const body = await res.json();
+    if (!res.ok || body?.ok === false) throw new Error(body?.error || `Relay ${res.status}`);
+    return body as { ok: true; profiles: Array<{ uid_hash: string; display_name?: string; avatar_url?: string }> };
+  },
   // Contact requests
   contactRequestSend: async (recipient_uid_hash: string, pubHex?: string, sec?: Uint8Array) => {
     const body = JSON.stringify({ recipient_uid_hash });
@@ -145,6 +219,17 @@ export const relay = {
     const body = await res.json();
     if (!res.ok || body?.ok === false) throw new Error(body?.error || `Relay ${res.status}`);
     return body as { ok: true; requests: Array<{ id:string; requester_uid_hash:string; status:string; created_at:string; profiles?:{ display_name?:string; avatar_url?:string } }> };
+  },
+  contactRequestsOutgoing: async (pubHex?: string, sec?: Uint8Array) => {
+    const headers = await withSig('', pubHex, sec);
+    const res = await fetch(`${RELAY_URL}?route=contact_requests_outgoing`, { headers });
+    const body = await res.json();
+    if (!res.ok || body?.ok === false) throw new Error(body?.error || `Relay ${res.status}`);
+    return body as { ok: true; requests: Array<{ id:string; recipient_uid_hash:string; status:string; created_at:string; profiles?:{ display_name?:string; avatar_url?:string } }> };
+  },
+  contactRequestCancel: async (id: string, pubHex?: string, sec?: Uint8Array) => {
+    const body = JSON.stringify({ id });
+    return request('contact_request_cancel', { method: 'POST', headers: await withSig(body, pubHex, sec), body });
   },
   contactRequestAccept: async (id: string, pubHex?: string, sec?: Uint8Array) => {
     const body = JSON.stringify({ id });

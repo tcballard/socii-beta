@@ -1,6 +1,6 @@
 import { getOrCreateIdentity, resetIdentity, exportRecoveryPhrase, importRecoveryPhrase } from '../lib/identity';
 import { relay } from '../lib/relay';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMounted } from '../lib/useMounted';
 
 export default function Settings() {
@@ -8,7 +8,6 @@ export default function Settings() {
   const id = useMemo(() => getOrCreateIdentity(), [nonce]);
 
   const mounted = useMounted();
-  if (!mounted) return null;
 
   // Profile state
   const [displayName, setDisplayName] = useState('');
@@ -29,6 +28,7 @@ export default function Settings() {
     } catch {}
   };
   useEffect(() => { loadProfile(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [id.pubHex]);
+  if (!mounted) return null;
   return (
     <main className="stack">
       <h2>Settings</h2>
